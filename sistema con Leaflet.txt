@@ -1,0 +1,278 @@
+Para implementar este sistema con Java (Spring Boot), Angular, PostgreSQL y Arquitectura Limpia (Clean Architecture), debemos estructurar el proyecto de forma que las reglas de negocio queden completamente aisladas de la base de datos y de la API web.
+
+Como PostgreSQL tiene soporte nativo para datos espaciales, utilizaremos la extensión PostGIS. Esto nos permitirá almacenar los polígonos de Leaflet de forma eficiente utilizando el estándar GeoJSON.
+
+Alcance del sistema (ámbito): solo se gestionan POLÍGONOS (no círculos). La librería gratuita @geoman-io/leaflet-geoman-free basta para crear/editar/eliminar polígonos; no se requiere Geoman Pro.
+
+------------------------------
+## 1. Base de Datos (PostgreSQL + PostGIS)
+
+Primero, asegúrate de activar la extensión espacial en tu base de datos de PostgreSQL:
+
+    CREATE EXTENSION IF NOT EXISTS postgis;
+
+    CREATE TABLE areas_informativas (
+        id           BIGSERIAL PRIMARY KEY,
+        titulo       VARCHAR(150) NOT NULL,
+        descripcion  TEXT,
+        geom         GEOMETRY(Polygon, 4326) NOT NULL -- Columna espacial (SRID 4326 = WGS84)
+    );
+
+    -- Índice espacial para optimizar consultas geográficas futuras
+    CREATE INDEX idx_areas_geom ON areas_informativas USING GIST(geom);
+
+------------------------------
+## 2. Backend (Spring Boot con Arquitectura Limpia)
+
+En Arquitectura Limpia, dividimos el código en capas independientes. Las dependencias van de afuera hacia adentro: Infrastructure -> Application -> Domain.
+
+### Dependencias necesarias (pom.xml)
+
+Necesitamos la librería de Hibernate Spatial para que Spring entienda los objetos geométricos.
+
+    <dependency>
+        <groupId>org.hibernate.orm</groupId>
+        <artifactId>hibernate-spatial</artifactId>
+    </dependency>
+    <!-- Para manejar conversiones de GeoJSON fácilmente -->
+    <dependency>
+        <groupId>org.locationtech.jts</groupId>
+        <artifactId>jts-core</artifactId>
+        <version>1.19.0</version>
+    </dependency>
+
+### Capa de Dominio (Domain) - Independiente de Frameworks
+
+Representa la entidad pura del negocio.
+
+    // domain/model/AreaInformativa.java
+    public class AreaInformativa {
+        private Long id;
+        private String titulo;
+        private String descripcion;
+        private String geoJsonGeometry; // Geometría cruda en formato texto GeoJSON
+
+        // Constructores, Getters y Setters
+    }
+
+    // domain/port/AreaInformativaRepository.java (Puerto de salida)
+    public interface AreaInformativaRepository {
+        AreaInformativa guardar(AreaInformativa area);
+        List<AreaInformativa> obtenerTodas();
+        void eliminar(Long id);
+    }
+
+### Capa de Casos de Uso (Use Cases) - Lógica de Negocio
+
+    // application/usecase/GestionarAreaUseCase.java
+    public class GestionarAreaUseCase {
+        private final AreaInformativaRepository repository;
+
+        public GestionarAreaUseCase(AreaInformativaRepository repository) {
+            this.repository = repository;
+        }
+
+        public AreaInformativa publicarArea(AreaInformativa area) {
+            // Aquí irían validaciones de negocio (ej. que el área no sea gigante)
+            return repository.guardar(area);
+        }
+
+        public List<AreaInformativa> listarParaPoblacion() {
+            return repository.obtenerTodas();
+        }
+
+        public void darDeBajaArea(Long id) {
+            repository.eliminar(id);
+        }
+    }
+
+### Capa de Infraestructura (Infrastructure) - Base de datos y API
+
+Aquí implementamos los adaptadores de persistencia traduciendo el GeoJSON a objetos de la librería espacial JTS de Hibernate.
+
+    // infrastructure/persistence/AreaEntity.java
+    import org.locationtech.jts.geom.Geometry;
+    import jakarta.persistence.*;
+
+    @Entity
+    @Table(name = "areas_informativas")
+    public class AreaEntity {
+        @Id @GeneratedValue(strategy = GenerationType.IDENTITY)
+        private Long id;
+        private String titulo;
+        private String descripcion;
+
+        @Column(columnDefinition = "geometry(Polygon, 4326)")
+        private Geometry geom; // Hibernate Spatial lo mapea directo a PostGIS
+
+        // Getters y Setters
+    }
+
+    // infrastructure/rest/AreaController.java
+    import org.locationtech.jts.io.geojson.GeoJsonReader;
+    import org.locationtech.jts.io.geojson.GeoJsonWriter;
+
+    @RestController
+    @RequestMapping("/api/areas")
+    public class AreaController {
+
+        private final GestionarAreaUseCase useCase;
+
+        public AreaController(GestionarAreaUseCase useCase) {
+            this.useCase = useCase;
+        }
+
+        @PostMapping
+        public ResponseEntity<AreaInformativa> guardar(@RequestBody AreaInformativa dto) {
+            AreaInformativa guardada = useCase.publicarArea(dto);
+            return ResponseEntity.ok(guardada);
+        }
+
+        @GetMapping
+        public ResponseEntity<List<AreaInformativa>> listar() {
+            return ResponseEntity.ok(useCase.listarParaPoblacion());
+        }
+
+        @DeleteMapping("/{id}")
+        public ResponseEntity<Void> eliminar(@PathVariable Long id) {
+            useCase.darDeBajaArea(id);
+            return ResponseEntity.noContent().build();
+        }
+    }
+
+(Nota: En la implementación real de tu repositorio de infraestructura, utilizarás GeoJsonReader y GeoJsonWriter de la librería org.locationtech.jts.io.geojson para transformar el String geoJsonGeometry que viene del frontend hacia el objeto Geometry de JPA, y viceversa).
+
+------------------------------
+## 3. Frontend (Angular)
+
+En Angular mapeamos las interacciones de Leaflet-Geoman para despacharlas al servicio HTTP.
+
+### Servicio de conexión API
+
+    // services/mapa.service.ts
+    import { Injectable } from '@angular/core';
+    import { HttpClient } from '@angular/common/http';
+    import { Observable } from 'rxjs';
+
+    export interface AreaInformativa {
+        id?: number;
+        titulo: string;
+        descripcion: string;
+        geoJsonGeometry: string; // Enviamos el fragmento .geometry de Leaflet en texto
+    }
+
+    @Injectable({ providedIn: 'root' })
+    export class MapaService {
+        private apiUrl = 'http://localhost:8080/api/areas';
+
+        constructor(private http: HttpClient) {}
+
+        publicar(area: AreaInformativa): Observable<AreaInformativa> {
+            return this.http.post<AreaInformativa>(this.apiUrl, area);
+        }
+
+        obtenerTodas(): Observable<AreaInformativa[]> {
+            return this.http.get<AreaInformativa[]>(this.apiUrl);
+        }
+
+        eliminar(id: number): Observable<void> {
+            return this.http.delete<void>(`${this.apiUrl}/${id}`);
+        }
+    }
+
+### Componente del Mapa de Gestión (Creador / Editor)
+
+    // componentes/mapa-editor/mapa-editor.component.ts
+    import { Component, OnInit } from '@angular/core';
+    import * as L from 'leaflet';
+    import '@geoman-io/leaflet-geoman-free';
+    import { MapaService } from '../../services/mapa.service';
+
+    @Component({
+        selector: 'app-mapa-editor',
+        template: `
+            <div id="map" style="height: 500px;"></div>
+            <button (click)="enviarDatosToServer()">Publicar Cambios</button>
+        `
+    })
+    export class MapaEditorComponent implements OnInit {
+        private map!: L.Map;
+        private dibujadosGroup = new L.FeatureGroup();
+
+        constructor(private mapaService: MapaService) {}
+
+        ngOnInit() {
+            this.map = L.map('map').setView([-12.0464, -77.0428], 13);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(this.map);
+            this.dibujadosGroup.addTo(this.map);
+
+            // Activar controles de Geoman (solo polígonos)
+            this.map.pm.addControls({
+                drawPolygon: true,
+                drawCircle: false,
+                editMode: true,
+                removalMode: true
+            });
+
+            // Capturar evento cuando se crea una nueva figura
+            this.map.on('pm:create', (e: any) => {
+                const layer = e.layer;
+
+                // Adjuntar propiedades personalizadas en caliente
+                layer.options.titulo = prompt("Título de la alerta:");
+                layer.options.descripcion = prompt("Detalles para la población:");
+
+                this.dibujadosGroup.addLayer(layer);
+            });
+
+            // Capturar eliminación local para sincronizar
+            this.map.on('pm:remove', (e: any) => {
+                const idBBDD = e.layer.options.idBBDD;
+                if (idBBDD) {
+                    this.mapaService.eliminar(idBBDD).subscribe(() => alert("Eliminado del servidor"));
+                }
+            });
+        }
+
+        enviarDatosToServer() {
+            this.dibujadosGroup.eachLayer((layer: any) => {
+                // Evitar volver a guardar si ya posee ID asignado por la base de datos
+                if (layer.options.idBBDD) return;
+
+                const geoJsonStruct = layer.toGeoJSON();
+
+                const payload = {
+                    titulo: layer.options.titulo || 'Alerta vial',
+                    descripcion: layer.options.descripcion || 'Zona restringida',
+                    // Convertimos el objeto geometry de JSON a texto plano para el backend
+                    geoJsonGeometry: JSON.stringify(geoJsonStruct.geometry)
+                };
+
+                this.mapaService.publicar(payload).subscribe(res => {
+                    layer.options.idBBDD = res.id; // Asignamos el ID retornado
+                    alert("Área guardada con éxito.");
+                });
+            });
+        }
+    }
+
+------------------------------
+## ¿Cómo lo vería el ciudadano en la vista pública?
+
+En el componente destinado a la población general (mapa-publico.component.ts), cargas el mapa sin activar el módulo de controles this.map.pm.addControls. Simplemente ejecutas el método this.mapaService.obtenerTodas().subscribe(areas => ...), procesas el string geoJsonGeometry usando JSON.parse() y pintas las geometrías en el mapa usando el método nativo L.geoJSON(parsedGeometry).addTo(this.map).
+
+Si estás usando alguna librería específica para desacoplar el mapa en capas limpias en tu frontend (como NGX-Leaflet) o si prefieres ver cómo mapear exactamente la deserialización del String GeoJSON a la geometría PostGIS en Spring Boot mediante el GeoJsonReader, indícamelo y profundizamos en ello.
+
+------------------------------
+## Notas de la implementación de referencia (este proyecto)
+
+- El repositorio de trabajo entrega una implementación completa de este diseño, ya dockerizada, con mejoras aplicadas: CORS configurable por ambiente, manejo de errores global (ProblemDetails RFC-7807), DTOs separados de entidades, validaciones de negocio, modal Angular en lugar de prompt(), y cobertura mínima de tests unitarios para el caso de uso.
+- Se eliminó todo el manejo de círculos: la tabla solo admite polígonos (`GEOMETRY(Polygon, 4326)`), el backend no tiene `radio_metros`, y el frontend no activa `drawCircle` en Geoman.
+- Para arrancar todo el sistema: `docker compose up -d --build` desde la raíz del proyecto.
+
+Referencias:
+[1] https://www.mentorestech.com/resource-blog-content/arquitectura-limpia-clean-architecture
+[2] https://www.instagram.com/reel/DNavWoTAsyN/
+[3] https://medium.com/@arielwagnermovil/arquitectura-limpia-aplicada-en-nestjs-parte-i-d3ffc67f5219
+[4] https://medium.com/@repleyva/arquitectura-multi-m%C3%B3dulo-con-clean-architecture-en-kotlin-multiplatform%EF%B8%8F-68d4ce7736ef
+[5] https://medium.com/@repleyva/arquitectura-multi-m%C3%B3dulo-con-clean-architecture-en-kotlin-multiplatform%EF%B8%8F-68d4ce7736ef

@@ -1,0 +1,12 @@
+/* Estilos globales */
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: 'Segoe UI', system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+}
+
+#map {
+  width: 100%;
+  height: 100%;
+}

@@ -1,0 +1,8 @@
+<div class="editor-container">
+  <app-area-modal />
+  <div class="toolbar">
+    <button (click)="publicarTodo()" type="button">Publicar áreas nuevas</button>
+    <span class="status" *ngIf="mensaje">{{ mensaje }}</span>
+  </div>
+  <div #mapHost class="map"></div>
+</div>

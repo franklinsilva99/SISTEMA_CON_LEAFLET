@@ -1,0 +1,55 @@
+# ---------- IDEs / Editor ----------
+.idea/
+*.iml
+.vscode/
+*.code-workspace
+.project
+.classpath
+.settings/
+.factorypath
+
+# ---------- SO ----------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------- Java / Maven ----------
+backend/**/target/
+target/
+*.class
+*.jar
+*.war
+*.ear
+*.log
+hs_err_pid*
+.mvn/wrapper/maven-wrapper.jar
+
+# ---------- Spring Boot ----------
+backend/**/build/
+*.original
+spring-shell.log
+
+# ---------- Node / Angular ----------
+frontend/node_modules/
+frontend/.angular/
+frontend/dist/
+frontend/*.log
+npm-debug.log*
+yarn-error.log*
+
+# ---------- Entorno / Secretos ----------
+.env
+.env.*
+!.env.example
+
+# ---------- Docker ----------
+*.pid
+
+# ---------- Logs ----------
+logs/
+*.log
+
+# ---------- Cobertura / reportes ----------
+coverage/
+.coverage
+*.lcov

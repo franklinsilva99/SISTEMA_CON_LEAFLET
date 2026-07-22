@@ -1,0 +1,21 @@
+<div class="modal-overlay" *ngIf="show">
+  <div class="modal-card">
+    <h2>Nueva área informativa</h2>
+
+    <form [formGroup]="form" (ngSubmit)="confirm()">
+      <label for="titulo">Título *</label>
+      <input id="titulo" type="text" formControlName="titulo" maxlength="150" />
+      <div class="error" *ngIf="form.controls.titulo.touched && form.controls.titulo.invalid">
+        El título es obligatorio y debe tener máximo 150 caracteres.
+      </div>
+
+      <label for="descripcion">Descripción</label>
+      <textarea id="descripcion" formControlName="descripcion" rows="4"></textarea>
+
+      <div class="actions">
+        <button type="button" class="btn-secondary" (click)="cancel()">Cancelar</button>
+        <button type="submit" class="btn-primary" [disabled]="form.invalid">Guardar</button>
+      </div>
+    </form>
+  </div>
+</div>

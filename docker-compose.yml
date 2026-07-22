@@ -1,0 +1,59 @@
+# Compose full: db (PostGIS) + backend (Spring Boot) + frontend (Angular/nginx)
+# Uso:  cp .env.example .env  &&  docker compose up -d --build
+
+name: sistema-leaflet
+
+services:
+  db:
+    image: postgis/postgis:15-3.3
+    container_name: sl_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-areas_db}
+      POSTGRES_USER: ${POSTGRES_USER:-areas_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-areas_pass}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-areas_user} -d ${POSTGRES_DB:-areas_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: sl_backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      DB_HOST: db
+      DB_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-areas_db}
+      POSTGRES_USER: ${POSTGRES_USER:-areas_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-areas_pass}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:4200,http://localhost:8082}
+      APP_AREAS_AREA_MAX_KM2: ${APP_AREAS_AREA_MAX_KM2:-500}
+    ports:
+      - "8080:8080"
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: sl_frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "8082:80"
+
+volumes:
+  pgdata:
